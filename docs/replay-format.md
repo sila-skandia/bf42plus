@@ -12,7 +12,15 @@ Where a field's meaning is not known, this document says so.
 
 ## The file
 
-- Written to `replays/replay_<yyyymmdd-hhmmss>.ndjson` in the game directory, named by local time.
+- Written to `replays/replay_<yyyymmdd-hhmmss>_<map>.ndjson` in the game directory, named by the
+  local time it opened and the map, the last part of `setLevel`'s `level` (`Wake` for
+  `bf1942/levels/Wake/`), with any character but letters, digits, `-` and `_` written as `_`. A
+  file that opens with the join opens before the server names the level, as
+  `replay_<yyyymmdd-hhmmss>.ndjson`, and takes the map's name when `setLevel` arrives; one that
+  never sees it keeps the shorter name. A reader should take the map from `setLevel`, not the name.
+- `plus.recordReplaysLimit` (default `1G`) is the most space the recordings in `replays/` may take
+  up. When a file opens and the finished ones take up more, the oldest by last write are deleted
+  until they fit. `0` keeps every recording.
 - One JSON object per line. Text from the game is ISO-8859-1, and every byte outside printable
   ASCII is written as a `\u00xx` escape (`\n`, `\r` and `\t` keep their short forms), so the file
   itself is plain ASCII and a JSON reader gets the right characters.

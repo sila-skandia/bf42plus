@@ -257,11 +257,18 @@ public:
 #endif
     BoolSetting recordReplays = {
         L"general", L"recordReplays",
-        L"; Records gameplay to replays/replay_<timestamp>.ndjson\n"
+        L"; Records gameplay to replays/replay_<timestamp>_<map>.ndjson\n"
         L"; plus.recordReplays 1 will start recording. The setting is remembered between reconnects.\n"
         L"; plus.recordReplays 0 will stop recording.\n"
         L"; Recordings can be watched at https://replay.bfstats.io",
         0, false };
+    StringSetting recordReplaysLimit = {
+        L"general", L"recordReplaysLimit",
+        L"; The most space recordings in replays/ may take up. Once they take up more,\n"
+        L"; the oldest are deleted when the next recording starts.\n"
+        L"; A size with K, M or G, such as 500M or 2G. 0 keeps every recording.\n"
+        L"; Default: 1G",
+        0, L"1G" };
 };
 
 extern Settings g_settings;

@@ -868,6 +868,61 @@ public:
 };
 ConsoleObjectPlusRecordReplays commandPlusRecordReplays;
 
+// plus.recordReplaysLimit <size>: the most space recordings may take up.
+class ConsoleObjectPlusRecordReplaysLimit : public ConsoleObject {
+    bfs::string param;
+    bfs::string result;
+public:
+    ConsoleObjectPlusRecordReplaysLimit() {
+        isdynamic = true;
+        type = 1;
+        access = 1;
+        objectname = "plus";
+        functionname = "recordReplaysLimit";
+        minargcount = 0;
+        maxargcount = 1;
+        argdesc[0] = "size, e.g. 1G or 500M, 0 for no limit";
+        argtype[0] = -1;
+        retdesc = "string";
+        customCommands.push_back(this);
+    };
+    virtual bool isObjectActive() const { return true; };
+    virtual void setArgFromString(int arg, bfs::string const& value) {
+        if (arg == 1) {
+            param = value;
+        }
+    };
+    virtual bfs::string getReturnValueAsString() {
+        if (hasreturnvalue) {
+            return result;
+        }
+        return "";
+    };
+    virtual void* executeObjectMethod() {
+        if (argcount == 0) {
+            result = WideStringToISO88591(g_settings.recordReplaysLimit.value);
+            hasreturnvalue = true;
+            return &result;
+        }
+        else if (argcount == 1) {
+            uint64_t bytes;
+            std::string text(param.c_str());
+            if (parseReplaySize(text, bytes)) {
+                g_settings.recordReplaysLimit.value = ISO88591ToWideString(text);
+                g_settings.recordReplaysLimit.dirty = true;
+                g_settings.save(false);
+                replay_prune(true);
+            }
+            else {
+                BfMenu::getSingleton()->outputConsole("Invalid value! Use a size such as 1G or 500M, or 0 for no limit.");
+            }
+            hasreturnvalue = false;
+        }
+        return 0;
+    };
+};
+ConsoleObjectPlusRecordReplaysLimit commandPlusRecordReplaysLimit;
+
 
 void register_custom_console_commands()
 {

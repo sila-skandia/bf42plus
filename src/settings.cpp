@@ -179,6 +179,7 @@ Settings::Settings()
         &profilerAutoStart,
 #endif
         &recordReplays,
+        &recordReplaysLimit,
     };
 }
 

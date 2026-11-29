@@ -14,11 +14,16 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <format>
 #include <string>
+#include <string_view>
+#include <vector>
 
 // ---------------------------------------------------------------------------
 // State
@@ -37,6 +42,13 @@ static LARGE_INTEGER g_qpcStart = {};
 static double g_lastSampleTime = -1.0;
 static DWORD g_lastFlushTick = 0;
 static bool g_fileHasContent = false;   // anything written after the header
+// The file is named replays\replay_<timestamp>_<map>.ndjson. A file that opens
+// with the join opens before the server has said the level, so it is opened
+// as replays\replay_<timestamp>.ndjson and renamed when SetLevel arrives.
+static std::string g_filePath;          // as it is now on disk
+static std::string g_fileStem;          // replays\replay_<timestamp>
+static bool g_fileHasMap = false;       // g_filePath names the map
+static std::string g_mapName;           // the latest SetLevel's map, "" since a new join
 
 // ---------------------------------------------------------------------------
 // Shared with the recorder's other files
@@ -110,6 +122,123 @@ void writeLine(const std::string& line)
 }
 
 // ---------------------------------------------------------------------------
+// File names and retention
+// ---------------------------------------------------------------------------
+
+// The map out of a SetLevel's level path, "bf1942/levels/Wake/" -> "Wake",
+// kept to what is safe in a file name.
+static std::string mapNameFromLevelPath(const char* path, size_t len)
+{
+    std::string_view p(path, len);
+    while (!p.empty() && (p.back() == '/' || p.back() == '\\')) p.remove_suffix(1);
+    size_t slash = p.find_last_of("/\\");
+    if (slash != std::string_view::npos) p.remove_prefix(slash + 1);
+    std::string out;
+    for (char c : p) {
+        bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        out += safe ? c : '_';
+        if (out.size() >= 48) break;
+    }
+    return out;
+}
+
+// Give the open file the map's name once the map is known. The CRT does not
+// open files for sharing with a rename, so the file is closed, renamed and
+// opened again to append. If the rename fails the file keeps its name.
+static void nameFileAfterMap()
+{
+    if (!g_file || g_fileHasMap || g_mapName.empty()) return;
+    std::string named = g_fileStem + "_" + g_mapName + ".ndjson";
+    fclose(g_file);
+    if (MoveFileA(g_filePath.c_str(), named.c_str())) g_filePath = named;
+    else debuglogt("replay: could not rename %s to %s (%lu)\n", g_filePath.c_str(), named.c_str(), GetLastError());
+    g_fileHasMap = true;
+    g_file = fopen(g_filePath.c_str(), "ab");
+    if (!g_file) {
+        debuglogt("replay: failed to reopen %s\n", g_filePath.c_str());
+        return;
+    }
+    setvbuf(g_file, nullptr, _IOFBF, 1 << 16);
+}
+
+bool parseReplaySize(const std::string& text, uint64_t& bytes)
+{
+    const char* s = text.c_str();
+    while (*s == ' ' || *s == '\t') s++;
+    char* end = nullptr;
+    double n = strtod(s, &end);
+    if (end == s || !std::isfinite(n) || n < 0) return false;
+    while (*end == ' ' || *end == '\t') end++;
+    double unit = 1;
+    switch (*end) {
+        case 'k': case 'K': unit = 1024.0; end++; break;
+        case 'm': case 'M': unit = 1024.0 * 1024; end++; break;
+        case 'g': case 'G': unit = 1024.0 * 1024 * 1024; end++; break;
+        case 't': case 'T': unit = 1024.0 * 1024 * 1024 * 1024; end++; break;
+    }
+    if (unit > 1 && (*end == 'i' || *end == 'I')) end++;  // "1GiB"
+    if (*end == 'b' || *end == 'B') end++;                 // "1GB"
+    while (*end == ' ' || *end == '\t') end++;
+    if (*end) return false;
+    n *= unit;
+    if (n >= 1e18) return false;
+    bytes = (uint64_t)n;
+    return true;
+}
+
+int replay_prune(bool tell)
+{
+    uint64_t limit = 0;
+    std::string setting = WideStringToISO88591(g_settings.recordReplaysLimit.value);
+    if (!parseReplaySize(setting, limit)) {
+        debuglogt("replay: recordReplaysLimit '%s' is not a size, keeping every recording\n", setting.c_str());
+        return 0;
+    }
+    if (limit == 0) return 0;
+
+    struct Recording {
+        ULONGLONG written;
+        uint64_t size;
+        std::string path;
+    };
+    std::vector<Recording> recordings;
+    uint64_t total = 0;
+    WIN32_FIND_DATAA fd;
+    HANDLE find = FindFirstFileA("replays\\replay_*.ndjson", &fd);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        uint64_t size = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+        ULONGLONG written = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
+        recordings.push_back({ written, size, std::string("replays\\") + fd.cFileName });
+        total += size;
+    } while (FindNextFileA(find, &fd));
+    FindClose(find);
+    if (total <= limit) return 0;
+
+    // Oldest first. The file being written is never deleted.
+    std::sort(recordings.begin(), recordings.end(), [](const Recording& a, const Recording& b) { return a.written < b.written; });
+    int deleted = 0;
+    uint64_t freed = 0;
+    for (const Recording& r : recordings) {
+        if (total <= limit) break;
+        if (g_file && _stricmp(r.path.c_str(), g_filePath.c_str()) == 0) continue;
+        if (DeleteFileA(r.path.c_str())) {
+            total -= r.size;
+            freed += r.size;
+            deleted++;
+            debuglogt("replay: pruned %s (%llu bytes)\n", r.path.c_str(), r.size);
+        }
+        else debuglogt("replay: could not delete %s (%lu)\n", r.path.c_str(), GetLastError());
+    }
+    if (deleted && tell) {
+        BfMenu::getSingleton()->outputConsole(std::format("plus: deleted {} old replay{} ({:.1f} MB) to stay under recordReplaysLimit {}",
+            deleted, deleted == 1 ? "" : "s", freed / (1024.0 * 1024.0), setting));
+    }
+    return deleted;
+}
+
+// ---------------------------------------------------------------------------
 // File lifecycle
 // ---------------------------------------------------------------------------
 
@@ -119,12 +248,20 @@ bool replay_start()
     if (!g_settings.recordReplays) return false;
 
     CreateDirectoryA("replays", nullptr);
+    // Before the new file opens, so every finished recording counts and none
+    // being written is touched.
+    replay_prune(true);
 
     time_t t = time(nullptr);
     struct tm lt;
     localtime_s(&lt, &t);
-    char name[128];
-    strftime(name, sizeof(name), "replays\\replay_%Y%m%d-%H%M%S.ndjson", &lt);
+    char stem[128];
+    strftime(stem, sizeof(stem), "replays\\replay_%Y%m%d-%H%M%S", &lt);
+    g_fileStem = stem;
+    // A file that begins after the join knows its map already.
+    g_fileHasMap = !g_mapName.empty();
+    g_filePath = g_fileStem + (g_fileHasMap ? "_" + g_mapName : "") + ".ndjson";
+    const char* name = g_filePath.c_str();
 
     g_file = fopen(name, "wb");
     if (!g_file) {
@@ -183,14 +320,24 @@ void replay_onEvent(GameEvent* event)
     // A new join: what the last one said, and what it made, no longer hold.
     // Let go first, so a file this event starts does not open with the last
     // server's level, players or objects.
-    if (type == 0x1A) forgetJoin();
+    if (type == 0x1A) {
+        forgetJoin();
+        g_mapName.clear();
+    }
+    if (type == BF_SetLevelEvent) {
+        auto ev = reinterpret_cast<SetLevelEvent*>(event);
+        g_mapName = mapNameFromLevelPath(ev->levelPath, strnlen(ev->levelPath, sizeof(ev->levelPath)));
+    }
     if (g_settings.recordReplays) {
         // A join sequence starts a new file; every join recorded so far opens with
         // event 0x1A. Map end is deliberately not the boundary: the server keeps
         // sending that map's teardown after GameStatus(ENDMAP), and the client
         // relaunches between maps anyway, closing the file on its way out.
         if (g_file && g_fileHasContent && type == 0x1A) replay_stop();
-        if (g_file || replay_start()) recordEvent(event);
+        if (g_file || replay_start()) {
+            recordEvent(event);
+            nameFileAfterMap();
+        }
     }
     holdJoinEvent(event);
     holdObjectEvent(event);

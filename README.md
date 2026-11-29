@@ -81,7 +81,8 @@ These features are disabled by default. Edit `bf42++.ini` in the game directory 
 - Reduce CPU load if you're using framerate lock. The vanilla game doesn't yield CPU time to operating system regardless of your framerate and always melts your CPU (and more importantly on laptops, drains the battery)
 - bf42++ offers experimental feature which allows using unpacked game archives in BF1942.exe the same way BF1942_r.exe does
 - bf42++ has bf42++_r variant for hooking BF1942_r debug binary (works the same way but supports only the second installation option). It has most of original features disabled, but it adds Tracy profiler integration so it's possible to profile which operations take most frame or map load time in the game
-- Records gameplay. Creates recordings in `<BF installation>/replays/replay_<timestamp>.ndjson`, one file per map. You can watch them at https://replay.bfstats.io
+- Records gameplay. Creates recordings in `<BF installation>/replays/replay_<timestamp>_<map>.ndjson`, one file per map. You can watch them at https://replay.bfstats.io
+  - `plus.recordReplaysLimit` (default `1G`) caps the space recordings take up: when a new recording starts and they take up more, the oldest are deleted. Takes a size such as `500M` or `2G`; `0` keeps every recording.
 
 ### Details about `plus.smootherGameplay` option
 In version `1.3.4`, a new option was added that may make the game run smoother and reduce the time between you pressing a key and the server processing it. The impact of this is far less than the server-side "reg patch", but it may improve your game experience a bit. It is also possible that it won't have any effect on your game.

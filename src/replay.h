@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 
 class GameEvent;
 
@@ -7,7 +8,7 @@ class GameEvent;
 //
 // When g_settings.recordReplays is on, every GameEvent received from the server
 // and a periodic sample of every networked object's transform is appended as
-// newline-delimited JSON to replays/replay_<timestamp>.ndjson in the game
+// newline-delimited JSON to replays/replay_<timestamp>_<map>.ndjson in the game
 // directory. Nothing is decoded from the network bitstream: the sampler reads
 // the world after the client has applied the server's updates.
 
@@ -36,6 +37,16 @@ void replay_stop();
 // whether a file is open afterwards. The console calls it when the user types
 // plus.recordReplays 1, so recording starts then, not on the next event/frame.
 bool replay_start();
+
+// Delete the oldest recordings in replays/ until they take up no more than
+// plus.recordReplaysLimit (0 keeps everything). The file being written is
+// never deleted. Runs when a file opens and when the limit is changed; `tell`
+// writes what it deleted to the console. Returns how many it deleted.
+int replay_prune(bool tell);
+
+// A size as plus.recordReplaysLimit takes it: a number of bytes, or with K, M,
+// G or T (1024 each, an optional "B" or "iB" after), such as "1G" or "500M".
+bool parseReplaySize(const std::string& text, uint64_t& bytes);
 
 // Install the recorder's own code hooks (every round fired, FireArms::Fire).
 void replay_hook_init();
