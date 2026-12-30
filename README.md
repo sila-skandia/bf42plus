@@ -17,6 +17,19 @@ If you get an error about missing MSVCP140.dll, install the following package fr
 https://aka.ms/vs/17/release/vc_redist.x86.exe
 **Note that you have to install the 32 bit (x86) package on 64 bit Windows too!**
 
+#### Windows XP SP3
+
+Use the [v2.1 Windows XP SP3 prerelease](https://github.com/sila-skandia/bf42plus/releases/tag/v2.1-xp-sp3) for 32-bit Windows XP SP3. The standard v2.1 release imports Windows Vista synchronization functions at startup.
+
+To build it, initialize the BlackScreen submodule with `git submodule update --init` and extract `YY-Thunks-Objs.zip` from [YY-Thunks v1.2.3](https://github.com/Chuyu-Team/YY-Thunks/releases/tag/v1.2.3). In a shell on a machine with Visual Studio 2022 and its C++ build tools, run the following with the path to the extracted x86 object.
+
+```powershell
+cmake -S . -B build-xp -G "Visual Studio 17 2022" -A Win32 -DBUILD_FOR_WINDOWS_XP=ON "-DYY_THUNKS_XP_OBJECT=C:/path/to/objs/x86/YY_Thunks_for_WinXP.obj"
+cmake --build build-xp --config Release
+```
+
+For the DirectSound installation, copy `build-xp/Release/bf42++.dll` to the game directory as `dsound.dll`. For the launcher installation, follow the launcher instructions above using `bf42++.exe` and `bf42++.dll` from `build-xp/Release` and `bf42++BlackScreen.exe` from `build-xp/BlackScreen/Release`. The XP build includes the Visual C++ runtime.
+
 #### Extra steps under Wine
 
 Original bf42plus note:

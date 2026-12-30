@@ -51,6 +51,15 @@ static bool InjectDLL(const std::wstring& dllPath, HANDLE processHandle)
     return false;
   }
 
+  // Compatibility thunks live in the launcher. The game needs the system export.
+  HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+  FARPROC loadLibrary = kernel32 ? GetProcAddress(kernel32, "LoadLibraryW") : nullptr;
+  if (loadLibrary == nullptr)
+  {
+    PrintLastErrorMessage(L"Failed to locate LoadLibraryW in kernel32.dll");
+    return false;
+  }
+
   auto dllAddressSize = (dllPath.size() + 1) * sizeof(wchar_t);
 
   auto allocatedMemoryAddress = VirtualAllocEx(processHandle, NULL, dllAddressSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -68,7 +77,7 @@ static bool InjectDLL(const std::wstring& dllPath, HANDLE processHandle)
   }
 
   HANDLE threadHandle = CreateRemoteThread(
-    processHandle, NULL, 0, (LPTHREAD_START_ROUTINE)LoadLibraryW, allocatedMemoryAddress, 0, NULL);
+    processHandle, NULL, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(loadLibrary), allocatedMemoryAddress, 0, NULL);
 
   if (threadHandle == NULL)
   {

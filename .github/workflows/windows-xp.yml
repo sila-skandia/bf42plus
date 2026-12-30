@@ -1,0 +1,86 @@
+name: Build (Windows XP SP3)
+
+on:
+  push:
+    paths-ignore:
+      - '**/README.md'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-xp:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Download YY-Thunks
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'YY-Thunks-Objs.zip'
+          Invoke-WebRequest 'https://github.com/Chuyu-Team/YY-Thunks/releases/download/v1.2.3/YY-Thunks-Objs.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '4dc68ec8784e0afed7284e4393aec672873608161c3a5ae52faf618875d95b81') {
+            throw 'YY-Thunks archive checksum mismatch.'
+          }
+          Expand-Archive $archive (Join-Path $env:RUNNER_TEMP 'yy-thunks')
+
+      - name: Build
+        run: |
+          $thunk = Join-Path $env:RUNNER_TEMP 'yy-thunks\objs\x86\YY_Thunks_for_WinXP.obj'
+          cmake -S . -B build-xp -G 'Visual Studio 17 2022' -A Win32 -DBUILD_FOR_WINDOWS_XP=ON "-DYY_THUNKS_XP_OBJECT=$thunk"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-xp --config Release --parallel
+
+      - name: Verify XP subsystem and imports
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $toolset = (Get-Content (Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt')).Trim()
+          $dumpbin = Join-Path $vs "VC\Tools\MSVC\$toolset\bin\Hostx64\x86\dumpbin.exe"
+          $files = @(
+            'build-xp/Release/bf42++.dll'
+            'build-xp/Release/bf42++.exe'
+            'build-xp/BlackScreen/Release/bf42++BlackScreen.exe'
+          )
+          foreach ($file in $files) {
+            $headers = & $dumpbin /headers $file | Out-String
+            if ($LASTEXITCODE -ne 0 -or $headers -notmatch '14C machine \(x86\)' -or $headers -notmatch '5\.01 subsystem version') {
+              throw "$file does not target Windows XP x86."
+            }
+            $imports = & $dumpbin /imports $file | Out-String
+            if ($LASTEXITCODE -ne 0 -or $imports -match 'SleepConditionVariableSRW|WakeAllConditionVariable|AcquireSRWLockExclusive|ReleaseSRWLockExclusive|InitializeCriticalSectionEx|LCMapStringEx|MSVCP140.*\.dll|VCRUNTIME140.*\.dll|api-ms-win-crt-|ucrtbase\.dll') {
+              throw "$file has an incompatible XP import or could not be inspected."
+            }
+          }
+
+      - name: Package
+        run: |
+          New-Item -ItemType Directory -Path package/DirectSound, package/Launcher | Out-Null
+          Copy-Item 'build-xp/Release/bf42++.dll' package/DirectSound/dsound.dll
+          Copy-Item 'build-xp/Release/bf42++.dll', 'build-xp/Release/bf42++.exe', 'build-xp/BlackScreen/Release/bf42++BlackScreen.exe' package/Launcher/
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'yy-thunks\LICENSE') package/YY-Thunks-LICENSE.txt
+          @"
+          BF42++ v2.1 for Windows XP SP3 (32-bit)
+          Source commit $env:GITHUB_SHA
+
+          For the DirectSound installation, back up the existing dsound.dll,
+          copy DirectSound/dsound.dll into the game folder, and run BF1942.exe.
+
+          For the launcher installation, move the old BF42Plus dsound.dll out of
+          the game folder. Copy the three files from Launcher into that folder
+          and run bf42++.exe.
+          "@ | Set-Content package/Readme.txt
+          Compress-Archive -Path package/* -DestinationPath bf42plusplus-v2.1-windows-xp-sp3.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-xp-sp3-x86
+          path: bf42plusplus-v2.1-windows-xp-sp3.zip
+          if-no-files-found: error
